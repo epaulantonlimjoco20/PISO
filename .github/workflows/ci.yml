@@ -1,0 +1,68 @@
+name: Release checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: piso_ci
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: piso_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U piso_ci -d piso_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      CI: "true"
+      DATABASE_URL: postgresql://piso_ci:disposable_ci_only@localhost:5432/piso_test
+      DIRECT_URL: postgresql://piso_ci:disposable_ci_only@localhost:5432/piso_test
+      NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+      PISO_RATE_LIMIT_SECRET: disposable-ci-rate-limit-secret-never-production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npm run db:validate
+      # This service is disposable. Never substitute a deployment database here.
+      - run: npm run db:deploy
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:core
+      - run: npx playwright install --with-deps chromium
+      # Compile CSS before isolated browser fixtures. Do not run build and tests concurrently.
+      - run: npm run build
+      - run: npm test -- --maxWorkers=2
+      - run: npm run test:integration
+        env:
+          PISO_RUN_DB_TESTS: "1"
+      - run: npm run perf:bundles
+      - name: Production-mode public browser checks
+        shell: bash
+        run: |
+          npm run start -- --hostname 127.0.0.1 > /tmp/piso-ci-server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:3000/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:3000/api/health > /dev/null
+          PISO_E2E_EXTERNAL_SERVER=1 PISO_E2E_PRODUCTION=1 npm run test:e2e -- tests/e2e/foundation.spec.ts tests/e2e/auth.spec.ts tests/e2e/experience.spec.ts tests/e2e/category-suggestions.spec.ts
+      # A registry failure also fails this gate. Review advisories before release.
+      - run: npm audit --audit-level=high

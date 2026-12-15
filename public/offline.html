@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102c25"><meta name="robots" content="noindex">
+  <title>You're offline · PISO</title>
+  <style>
+    :root{color-scheme:light dark;--bg:#f7f8f4;--card:#fff;--ink:#172e27;--muted:#57675e;--line:#dce3d8}
+    @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101b17;--card:#192720;--ink:#edf3ec;--muted:#adbbb0;--line:#314438}}
+    [data-theme="dark"]{--bg:#101b17;--card:#192720;--ink:#edf3ec;--muted:#adbbb0;--line:#314438}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 system-ui,sans-serif;min-height:100svh;display:grid;place-items:center;padding:24px}
+    main{width:min(100%,520px);padding:clamp(24px,5vw,44px);background:var(--card);border:1px solid var(--line);border-radius:24px}h1{font-size:clamp(28px,6vw,38px);line-height:1.2;letter-spacing:-.04em}p{color:var(--muted)}.logo{font-size:32px;letter-spacing:-2px;font-weight:800;color:var(--ink)}.logo span{color:#608148}button,a{min-height:48px;display:inline-flex;align-items:center;justify-content:center;padding:12px 20px;border-radius:10px;font:inherit;font-weight:600}button{background:#c5f277;color:#102c25;border:0;cursor:pointer}a{color:var(--ink);text-underline-offset:4px}:focus-visible{outline:3px solid #62945c;outline-offset:4px}.actions{display:flex;flex-wrap:wrap;gap:12px}small{display:block;color:var(--muted);margin-top:24px}
+  </style>
+  <script>try{var t=localStorage.getItem('piso-theme');if(t!=='dark'&&t!=='system')t='light';document.documentElement.dataset.theme=t==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):t}catch(e){}</script>
+</head>
+<body><main id="main"><div class="logo" aria-label="PISO">piso<span>.</span></div><h1>A little pause. Your money stays private.</h1><p id="connection" role="status">You're offline. Reconnect to load your account and current balances.</p><p>Financial actions need a connection. Nothing is queued or saved for later on this device. If a save was interrupted, review your transaction history after reconnecting.</p><div class="actions"><button id="retry" type="button">Try again</button><a href="/">Go to website</a></div><small>This offline page contains no account information.</small></main>
+<script>
+  document.getElementById('retry').addEventListener('click', function () { location.reload(); });
+  window.addEventListener('online', function () { document.getElementById('connection').textContent = "Your device is online again. Choose Try again to request a fresh page."; });
+</script></body></html>

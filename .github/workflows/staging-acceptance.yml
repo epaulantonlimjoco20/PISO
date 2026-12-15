@@ -1,0 +1,46 @@
+name: Disposable staging acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Browser viewport (use separate accounts or allow the auth rate window between repeated runs)
+        type: choice
+        default: desktop
+        options: [desktop, mobile, tablet]
+permissions:
+  contents: read
+concurrency:
+  group: staging-acceptance
+  cancel-in-progress: false
+jobs:
+  acceptance:
+    # Configure required reviewers and only disposable account credentials here.
+    environment: staging-acceptance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - run: npx playwright install --with-deps chromium
+      - name: Check isolated staging inputs
+        env:
+          PISO_E2E_BASE_URL: ${{ vars.PISO_E2E_BASE_URL }}
+          PISO_E2E_EMAIL: ${{ secrets.PISO_E2E_EMAIL }}
+          PISO_E2E_PASSWORD: ${{ secrets.PISO_E2E_PASSWORD }}
+        run: node -e 'for (const k of ["PISO_E2E_BASE_URL","PISO_E2E_EMAIL","PISO_E2E_PASSWORD"]) if (!process.env[k]) throw new Error("Missing staging input"); if (new URL(process.env.PISO_E2E_BASE_URL).protocol !== "https:") throw new Error("HTTPS staging required")'
+      - run: npm run test:e2e -- --project="$PISO_E2E_PROJECT" tests/e2e/finance-live.spec.ts tests/e2e/planning-live.spec.ts tests/e2e/targets-live.spec.ts tests/e2e/bills-live.spec.ts tests/e2e/account-live.spec.ts
+        env:
+          PISO_RUN_LIVE_E2E: "1"
+          PISO_E2E_EXTERNAL_SERVER: "1"
+          PISO_E2E_BASE_URL: ${{ vars.PISO_E2E_BASE_URL }}
+          PISO_E2E_EMAIL: ${{ secrets.PISO_E2E_EMAIL }}
+          PISO_E2E_PASSWORD: ${{ secrets.PISO_E2E_PASSWORD }}
+          PISO_E2E_PROJECT: ${{ inputs.project }}
+      # No screenshots, traces, exports, server logs or credentials are uploaded.

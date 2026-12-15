@@ -1,0 +1,19 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { requireProfile } from "@/lib/auth/profile";
+import { localToday, uuidPattern } from "@/features/finance/domain";
+import { savingsDetail } from "@/features/targets/read";
+import { GoalActions, AllocationActions } from "@/features/targets/forms";
+import { GoalCard } from "@/features/targets/cards";
+import { Card } from "@/components/ui/card";
+import { formatPeso } from "@/lib/money";
+export default async function SavingsGoalPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string }> }) {
+  const profile = await requireProfile(true), { id } = await params;
+  if (!uuidPattern.test(id)) notFound();
+  const rawPage = Number((await searchParams).page ?? 1), page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 10000 ? rawPage : 1;
+  const data = await savingsDetail(profile.id, id, localToday(new Date(), profile.preferences?.timezone), page);
+  if (!data) notFound();
+  const hide = profile.preferences?.hideBalances ?? false, money = (value: string) => hide ? "••••••" : formatPeso(BigInt(value));
+  const { goal, progress } = data, pages = Math.max(1, Math.ceil(data.total / 20));
+  return <><Link href="/app/savings" className="text-link">← All savings goals</Link><div className="page-heading finance-heading"><div><h1>{goal.name}</h1><p className="muted">Your target and the wallet funds protecting it.</p></div><GoalActions goal={goal} canComplete={BigInt(progress.fundedCentavos) >= BigInt(goal.targetCentavos)} /></div><div className="planning-main-grid"><GoalCard goal={{ ...goal, ...progress }} hideBalances={hide} /><Card><h2 className="account-card-title">Where this goal is funded</h2>{data.allocations.map(row => <div key={row.id} className="planning-obligation"><strong>{row.walletName}</strong><span className="money">{money(row.fundedCentavos)} protected</span></div>)}{!data.allocations.length && <p className="muted">No funded allocations yet.</p>}<AllocationActions goal={goal} wallets={data.wallets} hideBalances={hide} /><p className="field-hint">These reservations also appear in Make My Money Last and are deducted once. Completing a goal keeps its funds protected; withdrawing reopens it.</p></Card></div><Card><h2 className="account-card-title">Contribution plan</h2><p>Frequency: {goal.cadence.toLowerCase()} · target date: {goal.targetDate ?? "Not set"}</p><p className="muted">Suggestions include one contribution today, then every seven days or on the same calendar day monthly, clamped to the last day of shorter months. We round up to a centavo so the plan covers the remaining target.</p><p className="field-hint">This assumes you can make each contribution. Nothing is automatically funded and expected income is never counted. Overdue, completed, fully funded, and undated goals have no suggested contribution.</p></Card><Card><h2 className="account-card-title">Allocation history</h2><p className="field-hint">Latest events, 20 per page. Withdrawals release protection; these are not cash transactions.</p>{data.contributions.map(row => <div className="planning-history-row" key={row.id}><span><strong>{row.direction === "ALLOCATE" ? "Allocated" : "Withdrawn"} · {row.walletName}</strong><small>{row.createdAt}</small></span><strong className="money">{money(row.amountCentavos)}</strong></div>)}{!data.contributions.length && <p className="muted">No contributions or withdrawals recorded.</p>}<nav className="finance-pagination" aria-label="Allocation history pages">{page > 1 && <Link className="button button-secondary" href={`/app/savings/${id}?page=${page - 1}`}>Previous</Link>}<span>Page {page} of {pages}</span>{page < pages && <Link className="button button-secondary" href={`/app/savings/${id}?page=${page + 1}`}>Next</Link>}</nav></Card></>;
+}

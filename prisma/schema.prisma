@@ -1,0 +1,509 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Theme {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
+enum WalletType {
+  CASH
+  EWALLET
+  BANK
+  SAVINGS
+  CUSTOM
+}
+
+// Identity is Supabase Auth's UUID. Creating this row requires verified server identity.
+model User {
+  id          String          @id @db.Uuid
+  displayName String          @db.VarChar(80)
+  onboardedAt DateTime?
+  deletionStartedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  preferences UserPreferences?
+  wallets     Wallet[]
+  categories  Category[]
+  onboarding  OnboardingDraft?
+  incomeSchedule IncomeSchedule?
+  setupPlan SetupPlan?
+  recoveryGrants RecoveryGrant[]
+  transactions FinancialTransaction[]
+  operations FinancialOperation[]
+  auditEvents FinancialAudit[]
+  budgetCycles BudgetCycle[]
+  budgetWallets BudgetCycleWallet[]
+  reservations Reservation[]
+  categoryBudgets CategoryBudget[]
+  budgetWarnings BudgetWarning[]
+  savingsGoals SavingsGoal[]
+  savingsContributions SavingsContribution[]
+  bills Bill[]
+  billOccurrences BillOccurrence[]
+  billPayments BillPayment[]
+  notifications Notification[]
+
+  @@map("users")
+}
+
+// Independent receipt survives account purging so failed provider/database work can retry.
+// No financial contents or email are retained here. Access is server-only.
+model AccountDeletionRequest {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @unique @db.Uuid
+  status      String   @default("REQUESTED") @db.VarChar(16)
+  version     Int      @default(0)
+  attempts    Int      @default(0)
+  requestedAt DateTime @default(now())
+  startedAt   DateTime?
+  cancelledAt DateTime?
+  completedAt DateTime?
+  lastError   String?  @db.VarChar(24)
+  authOrigin  String?  @db.VarChar(255)
+
+  @@index([status, requestedAt])
+  @@map("account_deletion_requests")
+}
+
+model RequestRateLimit {
+  key       String   @id @db.Char(64)
+  count     Int
+  resetAt   DateTime
+  updatedAt DateTime @default(now())
+
+  @@index([resetAt])
+  @@map("request_rate_limits")
+}
+
+model UserPreferences {
+  userId               String   @id @db.Uuid
+  currency             String   @default("PHP") @db.Char(3)
+  timezone             String   @default("Asia/Manila") @db.VarChar(64)
+  language             String   @default("en") @db.VarChar(10)
+  theme                Theme    @default(LIGHT)
+  hideBalances         Boolean  @default(false)
+  billNotifications    Boolean  @default(true)
+  budgetNotifications  Boolean  @default(true)
+  milestoneNotifications Boolean @default(true)
+  updatedAt            DateTime @updatedAt
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model Wallet {
+  id                     String     @id @default(uuid()) @db.Uuid
+  userId                 String     @db.Uuid
+  name                   String     @db.VarChar(80)
+  type                   WalletType
+  openingBalanceCentavos BigInt     @default(0)
+  includeInSpendable     Boolean    @default(true)
+  archivedAt             DateTime?
+  createdAt              DateTime   @default(now())
+  updatedAt              DateTime   @updatedAt
+  setupKey               String?    @db.VarChar(32)
+  icon                   String     @default("wallet") @db.VarChar(24)
+  version                Int        @default(0)
+  user                   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outgoing FinancialTransaction[] @relation("TransactionWallet")
+  incoming FinancialTransaction[] @relation("TransferDestination")
+  budgetCycles BudgetCycleWallet[]
+  reservations Reservation[]
+  bills Bill[]
+  billOccurrences BillOccurrence[]
+
+  @@unique([id, userId])
+  @@unique([userId, setupKey])
+  @@index([userId, archivedAt])
+  @@map("wallets")
+}
+
+enum IncomeFrequency {
+  WEEKLY
+  BIWEEKLY
+  SEMIMONTHLY
+  MONTHLY
+  IRREGULAR
+  MANUAL
+}
+
+model OnboardingDraft {
+  userId    String   @id @db.Uuid
+  payload   Json
+  step      Int      @default(0)
+  version   Int      @default(0)
+  completed Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("onboarding_drafts")
+}
+
+model IncomeSchedule {
+  userId                 String          @id @db.Uuid
+  frequency              IncomeFrequency @default(MANUAL)
+  expectedAmountCentavos BigInt?
+  nextExpectedDate       DateTime?        @db.Date
+  recurrenceDays         Int[]            @default([])
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+  user                   User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("income_schedules")
+}
+
+// Setup intentions only: no reservations, credits, or funded goal allocations.
+model SetupPlan {
+  userId                       String    @id @db.Uuid
+  priorities                   String[]  @default([])
+  periodStart                  DateTime? @db.Date
+  periodEnd                    DateTime? @db.Date
+  nextIncomeDate               DateTime? @db.Date
+  plannedExpenseName           String?   @db.VarChar(80)
+  plannedExpenseAmountCentavos  BigInt?
+  savingsGoalName              String?   @db.VarChar(80)
+  savingsGoalTargetCentavos     BigInt?
+  createdAt                    DateTime  @default(now())
+  updatedAt                    DateTime  @updatedAt
+  user                         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("setup_plans")
+}
+
+// Durable shared cooldown; hashes minimize stored email references.
+model AuthThrottle {
+  key         String   @id @db.VarChar(64)
+  availableAt DateTime
+  @@index([availableAt])
+  @@map("auth_throttles")
+}
+
+model RecoveryGrant {
+  tokenHash String   @id @db.VarChar(64)
+  userId    String   @db.Uuid
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+  @@map("recovery_grants")
+}
+
+model Category {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  name       String    @db.VarChar(80)
+  isIncome   Boolean   @default(false)
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @default(now()) @updatedAt
+  icon       String    @default("tag") @db.VarChar(24)
+  color      String    @default("green") @db.VarChar(16)
+  version    Int       @default(0)
+  defaultKey String?   @db.VarChar(48)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions FinancialTransaction[]
+  budgets CategoryBudget[]
+  bills Bill[]
+  billOccurrences BillOccurrence[]
+
+  @@unique([userId, name, isIncome])
+  @@unique([id, userId])
+  @@unique([userId, defaultKey])
+  @@map("categories")
+}
+
+enum FinancialType {
+  INCOME
+  EXPENSE
+  TRANSFER
+  ADJUSTMENT
+}
+
+// One authoritative event. TRANSFER debits walletId and credits destinationWalletId.
+model FinancialTransaction {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  walletId String @db.Uuid
+  destinationWalletId String? @db.Uuid
+  categoryId String? @db.Uuid
+  type FinancialType
+  amountCentavos BigInt
+  merchant String @default("") @db.VarChar(120)
+  note String @default("") @db.VarChar(500)
+  occurredAt DateTime @db.Date
+  previousBalanceCentavos BigInt?
+  targetBalanceCentavos BigInt?
+  version Int @default(0)
+  deletedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet Wallet @relation("TransactionWallet", fields: [walletId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  destinationWallet Wallet? @relation("TransferDestination", fields: [destinationWalletId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  category Category? @relation(fields: [categoryId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  billPayment BillPayment?
+
+  @@unique([id, userId])
+  @@index([userId, deletedAt, occurredAt, id])
+  @@index([walletId, userId, occurredAt])
+  @@index([destinationWalletId, userId, occurredAt])
+  @@index([categoryId, userId, occurredAt])
+  @@map("financial_transactions")
+}
+
+model FinancialOperation {
+  userId String @db.Uuid
+  key String @db.Uuid
+  requestHash String @db.VarChar(64)
+  result Json
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([userId, key])
+  @@map("financial_operations")
+}
+
+model FinancialAudit {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  entityId String @db.Uuid
+  action String @db.VarChar(40)
+  before Json?
+  after Json?
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, entityId, createdAt])
+  @@map("financial_audits")
+}
+
+model BudgetCycle {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  name String @db.VarChar(80)
+  startDate DateTime @db.Date
+  endDate DateTime @db.Date
+  closedAt DateTime?
+  closingSnapshot Json?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallets BudgetCycleWallet[]
+  @@unique([id, userId])
+  @@index([userId, createdAt, id])
+  @@map("budget_cycles")
+}
+
+model BudgetCycleWallet {
+  cycleId String @db.Uuid
+  walletId String @db.Uuid
+  userId String @db.Uuid
+  cycle BudgetCycle @relation(fields: [cycleId, userId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  wallet Wallet @relation(fields: [walletId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@id([cycleId, walletId])
+  @@index([userId, walletId])
+  @@map("budget_cycle_wallets")
+}
+
+// One explicit allocation per reservation: requested and actually funded amounts are distinct.
+model Reservation {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  walletId String @db.Uuid
+  goalId String? @db.Uuid
+  name String @db.VarChar(80)
+  amountCentavos BigInt
+  fundedCentavos BigInt @default(0)
+  dueDate DateTime? @db.Date
+  note String @default("") @db.VarChar(500)
+  releasedAt DateTime?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet Wallet @relation(fields: [walletId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  goal SavingsGoal? @relation(fields: [goalId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  contributions SavingsContribution[]
+  bill Bill?
+  billPayments BillPayment[]
+  @@unique([id, userId])
+  @@unique([id, goalId, userId])
+  @@unique([goalId, walletId])
+  @@index([userId, releasedAt, dueDate, id])
+  @@index([walletId, userId, releasedAt])
+  @@map("reservations")
+}
+
+model CategoryBudget {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  categoryId String @db.Uuid
+  name String @db.VarChar(80)
+  frequency String @db.VarChar(10)
+  startDate DateTime @db.Date
+  endDate DateTime @db.Date
+  limitCentavos BigInt
+  thresholds Int[] @default([50, 75, 90, 100, 101])
+  notificationsEnabled Boolean @default(true)
+  archivedAt DateTime?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  warnings BudgetWarning[]
+  @@unique([id, userId])
+  @@index([userId, archivedAt, endDate, id])
+  @@index([categoryId, userId, startDate, endDate])
+  @@map("category_budgets")
+}
+
+model BudgetWarning {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  budgetId String @db.Uuid
+  periodStart DateTime @db.Date
+  periodEnd DateTime @db.Date
+  threshold Int
+  dismissedAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  budget CategoryBudget @relation(fields: [budgetId, userId], references: [id, userId], onDelete: Cascade, onUpdate: Restrict)
+  @@unique([budgetId, periodStart, periodEnd, threshold])
+  @@index([userId, dismissedAt, createdAt])
+  @@map("budget_warnings")
+}
+
+model SavingsGoal {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  name String @db.VarChar(80)
+  targetCentavos BigInt
+  targetDate DateTime? @db.Date
+  cadence String @default("MONTHLY") @db.VarChar(10)
+  completedAt DateTime?
+  archivedAt DateTime?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reservations Reservation[]
+  contributions SavingsContribution[]
+  @@unique([id, userId])
+  @@index([userId, archivedAt, targetDate, id])
+  @@map("savings_goals")
+}
+
+// Immutable allocation events. Funded balances derive only from linked active reservations.
+model SavingsContribution {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  goalId String @db.Uuid
+  reservationId String @db.Uuid
+  direction String @db.VarChar(10)
+  amountCentavos BigInt
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal SavingsGoal @relation(fields: [goalId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  reservation Reservation @relation(fields: [reservationId, goalId, userId], references: [id, goalId, userId], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, goalId, createdAt, id])
+  @@map("savings_contributions")
+}
+
+model Bill {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  categoryId String @db.Uuid
+  preferredWalletId String @db.Uuid
+  reservationId String? @unique @db.Uuid
+  name String @db.VarChar(80)
+  amountCentavos BigInt
+  firstDueDate DateTime @db.Date
+  recurrence String @db.VarChar(12)
+  customDates DateTime[] @db.Date
+  reminderDays Int @default(3)
+  remindersEnabled Boolean @default(true)
+  note String @default("") @db.VarChar(500)
+  archivedAt DateTime?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  preferredWallet Wallet @relation(fields: [preferredWalletId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  reservation Reservation? @relation(fields: [reservationId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  occurrences BillOccurrence[]
+  @@unique([reservationId, userId])
+  @@unique([id, userId])
+  @@index([userId, archivedAt, id])
+  @@map("bills")
+}
+
+model BillOccurrence {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  billId String @db.Uuid
+  dueDate DateTime @db.Date
+  name String @db.VarChar(80)
+  amountCentavos BigInt
+  categoryId String @db.Uuid
+  preferredWalletId String @db.Uuid
+  note String @default("") @db.VarChar(500)
+  skippedAt DateTime?
+  cancelledAt DateTime?
+  version Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bill Bill @relation(fields: [billId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  category Category @relation(fields: [categoryId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  preferredWallet Wallet @relation(fields: [preferredWalletId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  payments BillPayment[]
+  @@unique([id, userId])
+  @@unique([billId, dueDate])
+  @@index([userId, dueDate, id])
+  @@map("bill_occurrences")
+}
+
+model BillPayment {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  occurrenceId String @db.Uuid
+  transactionId String @unique @db.Uuid
+  reservationId String? @db.Uuid
+  consumedCentavos BigInt @default(0)
+  reversedAt DateTime?
+  reversalReason String @default("") @db.VarChar(500)
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  occurrence BillOccurrence @relation(fields: [occurrenceId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  transaction FinancialTransaction @relation(fields: [transactionId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  reservation Reservation? @relation(fields: [reservationId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
+  @@index([userId, occurrenceId, createdAt])
+  @@unique([transactionId, userId])
+  @@map("bill_payments")
+}
+
+model Notification {
+  id String @id @default(uuid()) @db.Uuid
+  userId String @db.Uuid
+  key String @db.VarChar(180)
+  kind String @db.VarChar(24)
+  title String @db.VarChar(160)
+  body String @db.VarChar(500)
+  href String @db.VarChar(200)
+  readAt DateTime?
+  resolvedAt DateTime?
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, key])
+  @@index([userId, readAt, createdAt, id])
+  @@map("notifications")
+}

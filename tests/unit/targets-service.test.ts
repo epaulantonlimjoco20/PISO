@@ -1,0 +1,10 @@
+import { beforeEach,it,expect,vi } from "vitest";
+vi.mock("server-only",()=>({}));
+const mocks=vi.hoisted(()=>({identity:vi.fn(),execute:vi.fn(),repository:{}}));
+vi.mock("@/features/finance/service",()=>({financeIdentity:mocks.identity}));
+vi.mock("@/features/targets/engine",()=>({executeTargets:mocks.execute}));
+vi.mock("@/features/targets/repository",()=>({targetRepository:mocks.repository}));
+import { mutateTargets } from "@/features/targets/service";
+beforeEach(()=>{vi.resetAllMocks();mocks.identity.mockResolvedValue({id:"verified",preferences:{timezone:"Asia/Manila"}});});
+it("derives the owner from the verified session even when the request supplies userId",async()=>{const input={action:"goal.allocate",userId:"foreign"};await mutateTargets(input);expect(mocks.execute).toHaveBeenCalledWith(mocks.repository,"verified",input,expect.stringMatching(/^20\d{2}-\d{2}-\d{2}$/));});
+it("does not reach persistence when authentication fails",async()=>{mocks.identity.mockRejectedValue(new Error("Session expired"));await expect(mutateTargets({})).rejects.toThrow();expect(mocks.execute).not.toHaveBeenCalled();});

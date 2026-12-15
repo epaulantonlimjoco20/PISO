@@ -1,0 +1,8 @@
+// @vitest-environment node
+import {it,expect,vi} from "vitest";
+// @ts-expect-error The scheduler entrypoint is a standalone JavaScript deployment script.
+import {runReminders} from "../../scripts/run-reminders.mjs";
+const secret="s".repeat(32),url="https://piso.example/api/jobs/reminders";
+it("processes every scheduler page and forwards the secret only to the configured origin",async()=>{const fetcher=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({processed:25,complete:false,nextCursor:"next"})}).mockResolvedValueOnce({ok:true,json:async()=>({processed:2,complete:true,nextCursor:null})});expect(await runReminders({url,secret,fetcher})).toBe(27);expect(fetcher.mock.calls[1][0].searchParams.get("cursor")).toBe("next");expect(fetcher.mock.calls[0][1]).toMatchObject({redirect:"error",headers:{Authorization:`Bearer ${secret}`}});});
+it("retries a failed page three times and exits on persistent failure",async()=>{const fetcher=vi.fn().mockRejectedValue(new Error("private data")),pause=vi.fn();await expect(runReminders({url,secret,fetcher,pause})).rejects.toThrow(/three attempts/);expect(fetcher).toHaveBeenCalledTimes(3);expect(pause.mock.calls.map(row=>row[0])).toEqual([1000,2000]);});
+it("rejects insecure targets, missing secrets and repeated cursors",async()=>{await expect(runReminders({url:"http://remote.example/api/jobs/reminders",secret})).rejects.toThrow(/HTTPS/);await expect(runReminders({url,secret:"short"})).rejects.toThrow(/Configure/);const fetcher=vi.fn().mockResolvedValue({ok:true,json:async()=>({processed:25,complete:false,nextCursor:"stuck"})});await expect(runReminders({url,secret,fetcher})).rejects.toThrow(/advance/);});

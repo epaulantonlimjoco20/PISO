@@ -1,0 +1,15 @@
+import Link from "next/link";
+import { requireProfile } from "@/lib/auth/profile";
+import { localToday } from "@/features/finance/domain";
+import { categoryBudgetData } from "@/features/targets/read";
+import { CategoryBudgetActions } from "@/features/targets/forms";
+import { BudgetCard } from "@/features/targets/cards";
+import { Card } from "@/components/ui/card";
+export const metadata = { title: "Category budgets" };
+export default async function CategoryBudgetsPage({ searchParams }: { searchParams: Promise<{ page?: string; scope?: string }> }) {
+  const profile = await requireProfile(true), query = await searchParams;
+  const today = localToday(new Date(), profile.preferences?.timezone), rawPage = Number(query.page ?? 1), page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 10000 ? rawPage : 1;
+  const scope = ["past", "archived"].includes(query.scope ?? "") ? query.scope! : "current";
+  const data = await categoryBudgetData(profile.id, today, scope, page), pages = Math.max(1, Math.ceil(data.total / 20));
+  return <><div className="page-heading finance-heading"><div><p className="eyebrow">GIVE YOUR SPENDING A DIRECTION</p><h1>Category budgets</h1><p className="muted">Compare your limits with actual expenses, across all wallets.</p></div><CategoryBudgetActions categories={data.categories} today={today} /></div><nav className="target-tabs" aria-label="Category budget periods">{[["current", "Current & upcoming"], ["past", "Previous periods"], ["archived", "Archived"]].map(([value, label]) => <Link key={value} href={`/app/budgets/categories?scope=${value}`} aria-current={scope === value ? "page" : undefined}>{label}</Link>)}<Link href="/app/budgets">Daily guide →</Link></nav><p className="notice">Category limits are spending plans. They do not reserve cash or guarantee affordability. Expense refunds recorded as income do not reduce gross expense totals; editing or deleting the original expense does.</p><p className="field-hint">Budget warnings are {data.notificationsEnabled ? "enabled" : "disabled"} in your account preferences. <Link className="text-link" href="/app/settings">Change notification preferences</Link>. Dismissed thresholds do not notify again for the same period.</p><div className="target-grid">{data.budgets.map(budget => <BudgetCard key={budget.id} budget={budget} categories={data.categories} today={today} hideBalances={profile.preferences?.hideBalances} />)}</div>{!data.budgets.length && <Card className="planning-empty"><h2>No budgets in this view.</h2><p className="muted">Add a weekly, monthly, or custom period. Periods renew when you choose Next period.</p></Card>}<nav className="finance-pagination" aria-label="Category budget pages">{page > 1 && <Link href={`/app/budgets/categories?scope=${scope}&page=${page - 1}`} className="button button-secondary">Previous</Link>}<span>Page {page} of {pages}</span>{page < pages && <Link href={`/app/budgets/categories?scope=${scope}&page=${page + 1}`} className="button button-secondary">Next</Link>}</nav></>;
+}

@@ -1,0 +1,2 @@
+import type { MetadataRoute } from "next";
+export default function robots():MetadataRoute.Robots{return {rules:{userAgent:"*",allow:"/",disallow:["/app","/account","/api","/auth","/onboarding","/preview","/login","/signup","/register","/forgot-password","/reset-password","/verify-email","/offline.html"]},sitemap:new URL("/sitemap.xml",process.env.NEXT_PUBLIC_APP_URL||"http://localhost:3000").href};}

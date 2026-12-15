@@ -1,0 +1,30 @@
+import { randomUUID } from "node:crypto";
+import { afterEach,beforeEach,describe,it,expect,vi } from "vitest";
+vi.mock("server-only",()=>({}));
+import { getDb } from "@/lib/db";
+import { executeTargets } from "@/features/targets/engine";
+import { targetRepository } from "@/features/targets/repository";
+import { executeFinance } from "@/features/finance/engine";
+import { financeRepository } from "@/features/finance/repository";
+import { categoryBudgetData,savingsDetail } from "@/features/targets/read";
+describe.skipIf(process.env.PISO_RUN_DB_TESTS!=="1"||!process.env.DATABASE_URL)("PostgreSQL category budgets and reserved savings",()=>{
+  let owners:string[]=[],cash="",food="";
+  const today="2026-10-18";
+  const run=(input:Record<string,unknown>,owner=owners[0])=>executeTargets(targetRepository,owner,{key:randomUUID(),...input},today);
+  const finance=(input:Record<string,unknown>)=>executeFinance(financeRepository,owners[0],{key:randomUUID(),...input},today);
+  const makeGoal=()=>run({action:"goal.create",name:"Laptop",target:"1000",cadence:"MONTHLY",targetDate:"2027-01-18"});
+  beforeEach(async()=>{owners=[randomUUID(),randomUUID()];await getDb().user.createMany({data:owners.map(id=>({id,displayName:"Disposable Phase 5 fixture",onboardedAt:new Date()}))});cash=(await finance({action:"wallet.create",name:"Cash",type:"CASH",openingBalance:"1000",includeInSpendable:true})).id;food=(await finance({action:"category.create",name:"Food",isIncome:false})).id;});
+  afterEach(async()=>{const db=getDb(),where={userId:{in:owners}};await db.savingsContribution.deleteMany({where});await db.reservation.deleteMany({where});await db.savingsGoal.deleteMany({where});await db.budgetWarning.deleteMany({where});await db.categoryBudget.deleteMany({where});await db.financialTransaction.deleteMany({where});await db.financialAudit.deleteMany({where});await db.financialOperation.deleteMany({where});await db.user.deleteMany({where:{id:{in:owners}}});});
+  it("uses actual expense totals and creates deduplicated warnings",async()=>{
+    await run({action:"budget.create",name:"Food",categoryId:food,frequency:"MONTHLY",startDate:today,limit:"500",thresholds:[50,75,90,100,101],notificationsEnabled:true});
+    const expense=await finance({action:"transaction.create",type:"EXPENSE",amount:"400",categoryId:food,walletId:cash,occurredAt:today});
+    let data=await categoryBudgetData(owners[0],today,"current");expect(data.budgets[0]).toMatchObject({spentCentavos:"40000",remainingCentavos:"10000"});expect(data.budgets[0].warnings).toHaveLength(2);
+    await finance({action:"transaction.update",id:expense.id,version:0,type:"EXPENSE",amount:"400",categoryId:food,walletId:cash,occurredAt:today});expect(await getDb().budgetWarning.count({where:{userId:owners[0]}})).toBe(2);
+    await finance({action:"transaction.delete",id:expense.id,version:1});data=await categoryBudgetData(owners[0],today,"current");expect(data.budgets[0].spentCentavos).toBe("0");expect(data.budgets[0].warnings).toHaveLength(0);
+  });
+  it("does not over-allocate concurrent goals sharing one wallet",async()=>{const a=await makeGoal(),b=await makeGoal();const results=await Promise.allSettled([run({action:"goal.allocate",id:a.id,version:0,walletId:cash,amount:"600"}),run({action:"goal.allocate",id:b.id,version:0,walletId:cash,amount:"600"})]);expect(results.filter(row=>row.status==="fulfilled")).toHaveLength(1);expect(await getDb().savingsContribution.count({where:{userId:owners[0]}})).toBe(1);});
+  it("serializes allocation versus an ordinary expense",async()=>{const goal=await makeGoal();const results=await Promise.allSettled([run({action:"goal.allocate",id:goal.id,version:0,walletId:cash,amount:"600"}),finance({action:"transaction.create",type:"EXPENSE",amount:"600",categoryId:food,walletId:cash,occurredAt:today})]);expect(results.filter(row=>row.status==="fulfilled")).toHaveLength(1);});
+  it("replays duplicate allocations without duplicate events or money",async()=>{const goal=await makeGoal(),key=randomUUID(),input={action:"goal.allocate",id:goal.id,version:0,walletId:cash,amount:"500",key};const results=await Promise.all([run(input),run(input)]);expect(results[0]).toEqual(results[1]);const detail=await savingsDetail(owners[0],goal.id,today);expect(detail?.progress.fundedCentavos).toBe("50000");expect(detail?.wallets[0].balanceCentavos).toBe("100000");expect(detail?.contributions).toHaveLength(1);});
+  it("retains protection at completion and releases it through withdrawal",async()=>{const goal=await makeGoal();await run({action:"goal.allocate",id:goal.id,version:0,walletId:cash,amount:"1000"});await run({action:"goal.complete",id:goal.id,version:1});await expect(finance({action:"transaction.create",type:"EXPENSE",amount:"1",categoryId:food,walletId:cash,occurredAt:today})).rejects.toThrow(/reserved/);await run({action:"goal.withdraw",id:goal.id,version:2,walletId:cash,amount:"1000"});await run({action:"goal.archive",id:goal.id,version:3});expect((await savingsDetail(owners[0],goal.id,today))?.progress.fundedCentavos).toBe("0");});
+  it("rejects cross-account budget/goal operations and detail reads",async()=>{const goal=await makeGoal();expect(await savingsDetail(owners[1],goal.id,today)).toBeNull();await expect(run({action:"goal.allocate",id:goal.id,version:0,walletId:cash,amount:"1",userId:owners[0]},owners[1])).rejects.toThrow();expect((await categoryBudgetData(owners[1],today,"current")).budgets).toHaveLength(0);});
+});
